@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private val permissionRequest = 410
     private lateinit var statusView: TextView
     private lateinit var connectionView: TextView
+    private lateinit var statsView: TextView
     private lateinit var packetView: TextView
     private lateinit var historyView: TextView
     private lateinit var hexInput: EditText
@@ -37,6 +38,13 @@ class MainActivity : Activity() {
     private var connectedDevice: BluetoothDevice? = null
     private var advertising = false
     private var servicesReady = 0
+    private var negotiatedMtu = 23
+    private var rxPackets = 0
+    private var rxBytes = 0L
+    private var txQueued = 0
+    private var txConfirmed = 0
+    private var txFailed = 0
+    private val cccdValues = mutableMapOf<UUID, ByteArray>()
     private val notifyCharacteristics = linkedMapOf<UUID, BluetoothGattCharacteristic>()
     private val enabledNotifications = mutableSetOf<UUID>()
     private val history = ArrayDeque<String>()
@@ -55,7 +63,7 @@ class MainActivity : Activity() {
         }
         root.addView(TextView(this).apply { text = "Virtual GO Plus"; textSize = 28f })
         root.addView(TextView(this).apply {
-            text = "VERSÃO 0.5.0 • PERFIL GATT OBSERVADO"
+            text = "VERSÃO 0.6.0 • DIAGNÓSTICO BLE/GATT"
             textSize = 12f
             setPadding(0, 4, 0, 16)
         })
@@ -63,6 +71,10 @@ class MainActivity : Activity() {
         root.addView(statusView)
         connectionView = TextView(this).apply { text = "Central: não conectada"; textSize = 13f; setPadding(0, 6, 0, 12) }
         root.addView(connectionView)
+        statsView = TextView(this).apply { textSize = 13f; setPadding(0, 4, 0, 12) }
+        root.addView(statsView)
+        renderStats()
+        root.addView(Button(this).apply { text = "ZERAR CONTADORES"; setOnClickListener { rxPackets = 0; rxBytes = 0; txQueued = 0; txConfirmed = 0; txFailed = 0; renderStats(); addHistory("Contadores zerados") } })
         root.addView(Button(this).apply { text = "INICIAR BLE + GATT"; setOnClickListener { checkPermissionsAndStart() } })
         root.addView(Button(this).apply { text = "PARAR BLE + GATT"; setOnClickListener { stopBle() } })
         root.addView(TextView(this).apply {
@@ -94,11 +106,11 @@ class MainActivity : Activity() {
             text = "LIMPAR HISTÓRICO"
             setOnClickListener { history.clear(); renderHistory() }
         })
-        root.addView(TextView(this).apply { text = "HISTÓRICO (ATÉ 60 EVENTOS)"; textSize = 14f; setPadding(0, 18, 0, 4) })
+        root.addView(TextView(this).apply { text = "HISTÓRICO (ATÉ 100 EVENTOS)"; textSize = 14f; setPadding(0, 18, 0, 4) })
         historyView = TextView(this).apply { text = "Sem eventos."; textSize = 12f }
         root.addView(historyView)
         root.addView(TextView(this).apply {
-            text = "IMPORTANTE: UUIDs e dois canais foram reconstruídos da captura real. Isso ainda não implementa o handshake/autenticação SFIDA, não possui a chave individual do acessório e não comprova compatibilidade com Pokémon GO. O app é um laboratório de perfil GATT."
+            text = "IMPORTANTE: esta versão melhora o diagnóstico GATT, mas ainda não implementa o handshake/autenticação SFIDA nem possui a chave individual do acessório. Os testes não comprovam compatibilidade com Pokémon GO."
             textSize = 12f
             setPadding(0, 18, 0, 12)
         })
@@ -109,10 +121,16 @@ class MainActivity : Activity() {
         addHistory("Virtual GO Plus 0.5.0 iniciado")
     }
 
+    private fun renderStats() {
+        if (!::statsView.isInitialized) return
+        statsView.text = "MTU: $negotiatedMtu • RX: $rxPackets pacotes / $rxBytes bytes\\n" +
+            "Notify: $txQueued enfileiradas • $txConfirmed confirmadas • $txFailed falhas"
+    }
+
     private fun addHistory(event: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         history.addFirst("$time  $event")
-        while (history.size > 60) history.removeLast()
+        while (history.size > 100) history.removeLast()
         if (::historyView.isInitialized) renderHistory()
     }
 
@@ -159,6 +177,7 @@ class MainActivity : Activity() {
             gattServer = server
             notifyCharacteristics.clear()
             enabledNotifications.clear()
+            cccdValues.clear()
             servicesReady = 0
             addObservedService(server, serviceA, writeA, notifyA, "A")
             addObservedService(server, serviceB, writeB, notifyB, "B")
@@ -192,6 +211,7 @@ class MainActivity : Activity() {
         service.addCharacteristic(write)
         service.addCharacteristic(notify)
         notifyCharacteristics[notifyId] = notify
+        cccdValues[notifyId] = BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE.clone()
         if (!server.addService(service)) {
             statusView.text = "Falha ao registrar serviço $label."
             addHistory("Falha ao adicionar serviço $label")
@@ -246,17 +266,31 @@ class MainActivity : Activity() {
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     connectedDevice = device
                     enabledNotifications.clear()
+                    negotiatedMtu = 23
                     connectionView.text = "Central conectada: ${device.address}"
+                    renderStats()
                     statusView.text = "Central conectada ao perfil experimental."
                     addHistory("Central conectada")
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     if (connectedDevice?.address == device.address) {
                         connectedDevice = null
                         enabledNotifications.clear()
+                        negotiatedMtu = 23
                     }
                     connectionView.text = "Central: desconectada"
+                    renderStats()
                     statusView.text = if (advertising) "Desconectado — aguardando reconexão." else "Central desconectada."
                     addHistory("Central desconectada (código $status)")
+                }
+            }
+        }
+
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            runOnUiThread {
+                if (connectedDevice?.address == device.address) {
+                    negotiatedMtu = mtu
+                    renderStats()
+                    addHistory("MTU negociado: $mtu (payload ATT até ${mtu - 3} bytes)")
                 }
             }
         }
@@ -275,10 +309,24 @@ class MainActivity : Activity() {
             val ascii = value.map { b -> val n = b.toInt() and 0xFF; if (n in 32..126) n.toChar() else '.' }.joinToString("")
             runOnUiThread {
                 packetView.text = "Canal $channel • ${value.size} bytes\nHEX: ${hex.ifBlank { "(vazio)" }}\nASCII: $ascii\nInterpretação: pacote bruto; significado ainda não confirmado."
+                rxPackets++
+                rxBytes += value.size
                 statusView.text = "Escrita recebida no canal $channel."
+                renderStats()
                 addHistory("RX canal $channel • ${value.size} bytes • ${hex.take(100)}")
             }
             // Não fabricamos ACK de protocolo: só respondemos ao Write Request ATT.
+        }
+
+        override fun onDescriptorReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, descriptor: BluetoothGattDescriptor) {
+            if (descriptor.uuid != cccdUuid || offset < 0) {
+                safeResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, offset, null); return
+            }
+            val current = cccdValues[descriptor.characteristic.uuid]
+            if (current == null) { safeResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, offset, null); return }
+            if (offset > current.size) { safeResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null); return }
+            safeResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, current.copyOfRange(offset, current.size))
+            runOnUiThread { addHistory("Leitura de descritor CCCD") }
         }
 
         override fun onDescriptorWriteRequest(
@@ -295,9 +343,21 @@ class MainActivity : Activity() {
                 return
             }
             val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            val disabled = value.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+            if (!enabled && !disabled) { if (responseNeeded) safeResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null); return }
+            cccdValues[parentUuid] = value.clone()
             if (enabled) enabledNotifications.add(parentUuid) else enabledNotifications.remove(parentUuid)
             if (responseNeeded) safeResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
             runOnUiThread { addHistory("Notify canal ${if (parentUuid == notifyA) "A" else "B"}: ${if (enabled) "ativado" else "desativado"}") }
+        }
+    }
+
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            runOnUiThread {
+                if (status == BluetoothGatt.GATT_SUCCESS) { txConfirmed++; addHistory("Notificação confirmada pelo stack BLE") }
+                else { txFailed++; addHistory("Falha na notificação (status $status)") }
+                renderStats()
+            }
         }
     }
 
@@ -317,7 +377,7 @@ class MainActivity : Activity() {
     private fun sendCustomNotification() {
         val bytes = parseHex(hexInput.text.toString())
         if (bytes == null) { Toast.makeText(this, "Informe HEX válido. Ex.: 01 02 A0 FF", Toast.LENGTH_LONG).show(); return }
-        if (bytes.size > 20) { Toast.makeText(this, "Limite: 20 bytes por pacote.", Toast.LENGTH_LONG).show(); return }
+        if (bytes.size > negotiatedMtu - 3) { Toast.makeText(this, "Limite atual: ${negotiatedMtu - 3} bytes (MTU $negotiatedMtu).", Toast.LENGTH_LONG).show(); return }
         val device = connectedDevice
         val characteristicId = if (targetSpinner.selectedItemPosition == 0) notifyA else notifyB
         val characteristic = notifyCharacteristics[characteristicId]
@@ -329,7 +389,9 @@ class MainActivity : Activity() {
         try {
             val queued = gattServer?.notifyCharacteristicChanged(device, characteristic, false) ?: false
             val hex = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
-            addHistory(if (queued) "TX Notify ${if (characteristicId == notifyA) "A" else "B"}: $hex" else "Falha ao enfileirar Notify: $hex")
+            if (queued) txQueued++ else txFailed++
+            renderStats()
+            addHistory(if (queued) "TX Notify ${if (characteristicId == notifyA) "A" else "B"} enfileirada: $hex" else "Falha ao enfileirar Notify: $hex")
             statusView.text = if (queued) "Notify de teste enfileirado." else "Falha ao enviar Notify."
         } catch (_: SecurityException) { addHistory("Permissão negada ao enviar Notify") }
     }
@@ -345,7 +407,9 @@ class MainActivity : Activity() {
             notifyCharacteristics.clear()
             enabledNotifications.clear()
             servicesReady = 0
+            negotiatedMtu = 23
             if (::statusView.isInitialized) {
+                renderStats()
                 statusView.text = "BLE + GATT parados."
                 connectionView.text = "Central: não conectada"
                 addHistory("BLE e servidor GATT encerrados")
