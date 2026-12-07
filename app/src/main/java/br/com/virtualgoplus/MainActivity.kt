@@ -338,7 +338,7 @@ class MainActivity : Activity() {
             val protocolHint = describeKnownPacket(value)
             runOnUiThread {
                 messageView.text = message.ifBlank { "(conteúdo não textual)" }
-                packetView.text = "Tamanho: " + value.size + " bytes\\nHEX: " + (hex.ifBlank { "(vazio)" }) + "\\nASCII: " + ascii + "\\nAnálise: " + protocolHint
+                packetView.text = "Tamanho: " + value.size + " bytes\nHEX: " + (hex.ifBlank { "(vazio)" }) + "\nASCII: " + ascii + "\nAnálise: " + protocolHint
                 statusView.text = "Pacote recebido via GATT."
                 addHistory("RX " + value.size + " bytes: " + hex.take(120))
             }
