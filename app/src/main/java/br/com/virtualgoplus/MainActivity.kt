@@ -24,6 +24,16 @@ class MainActivity : Activity() {
     private val serviceB = UUID.fromString("bbe87709-5b89-4433-ab7f-8b8eef0d8e37")
     private val writeB = UUID.fromString("bbe87709-5b89-4433-ab7f-8b8eef0d8e38")
     private val notifyB = UUID.fromString("bbe87709-5b89-4433-ab7f-8b8eef0d8e39")
+    // UUIDs adicionais vistos na descoberta GATT do acessório original.
+    // Propriedades e permissões ainda não foram confirmadas: permanecem opacas.
+    private val extraA = listOf(
+        UUID.fromString("21c50462-67cb-63a3-5c4c-82b5b9939aee"),
+        UUID.fromString("21c50462-67cb-63a3-5c4c-82b5b9939aef"),
+        UUID.fromString("21c50462-67cb-63a3-5c4c-82b5b9939af0")
+    )
+    private val extraB = listOf(
+        UUID.fromString("bbe87709-5b89-4433-ab7f-8b8eef0d8e3a")
+    )
     private val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     private val permissionRequest = 410
     private lateinit var statusView: TextView
@@ -41,6 +51,8 @@ class MainActivity : Activity() {
     private var negotiatedMtu = 23
     private var rxPackets = 0
     private var rxBytes = 0L
+    private var lastRxElapsed = 0L
+    private var rxSequence = 0
     private var txQueued = 0
     private var txConfirmed = 0
     private var txFailed = 0
@@ -63,7 +75,7 @@ class MainActivity : Activity() {
         }
         root.addView(TextView(this).apply { text = "Virtual GO Plus"; textSize = 28f })
         root.addView(TextView(this).apply {
-            text = "VERSÃO 0.6.0 • DIAGNÓSTICO BLE/GATT"
+            text = "VERSÃO 0.7.0 • PERFIL GATT EXPANDIDO"
             textSize = 12f
             setPadding(0, 4, 0, 16)
         })
@@ -74,7 +86,7 @@ class MainActivity : Activity() {
         statsView = TextView(this).apply { textSize = 13f; setPadding(0, 4, 0, 12) }
         root.addView(statsView)
         renderStats()
-        root.addView(Button(this).apply { text = "ZERAR CONTADORES"; setOnClickListener { rxPackets = 0; rxBytes = 0; txQueued = 0; txConfirmed = 0; txFailed = 0; renderStats(); addHistory("Contadores zerados") } })
+        root.addView(Button(this).apply { text = "ZERAR CONTADORES"; setOnClickListener { rxPackets = 0; rxBytes = 0; lastRxElapsed = 0; rxSequence = 0; txQueued = 0; txConfirmed = 0; txFailed = 0; renderStats(); addHistory("Contadores zerados") } })
         root.addView(Button(this).apply { text = "INICIAR BLE + GATT"; setOnClickListener { checkPermissionsAndStart() } })
         root.addView(Button(this).apply { text = "PARAR BLE + GATT"; setOnClickListener { stopBle() } })
         root.addView(TextView(this).apply {
@@ -83,7 +95,7 @@ class MainActivity : Activity() {
             setPadding(0, 18, 0, 4)
         })
         root.addView(TextView(this).apply {
-            text = "Serviço A: $serviceA\nWRITE: $writeA\nNOTIFY: $notifyA\n\nServiço B: $serviceB\nWRITE: $writeB\nNOTIFY: $notifyB"
+            text = "Serviço A: $serviceA\nWRITE: $writeA\nNOTIFY: $notifyA\nExtras opacas: ${extraA.joinToString()}\n\nServiço B: $serviceB\nWRITE: $writeB\nNOTIFY: $notifyB\nExtra opaca: ${extraB.joinToString()}"
             textSize = 11f
         })
         root.addView(TextView(this).apply {
@@ -110,7 +122,7 @@ class MainActivity : Activity() {
         historyView = TextView(this).apply { text = "Sem eventos."; textSize = 12f }
         root.addView(historyView)
         root.addView(TextView(this).apply {
-            text = "IMPORTANTE: esta versão melhora o diagnóstico GATT, mas ainda não implementa o handshake/autenticação SFIDA nem possui a chave individual do acessório. Os testes não comprovam compatibilidade com Pokémon GO."
+            text = "IMPORTANTE: UUIDs extras foram adicionados como características opacas (sem propriedades/permissões inventadas). Ainda não há implementação SFIDA/autenticação nem chave individual do acessório. Isso não comprova compatibilidade com Pokémon GO."
             textSize = 12f
             setPadding(0, 18, 0, 12)
         })
@@ -118,7 +130,7 @@ class MainActivity : Activity() {
             addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         setContentView(scroll)
-        addHistory("Virtual GO Plus 0.5.0 iniciado")
+        addHistory("Virtual GO Plus 0.7.0 iniciado")
     }
 
     private fun renderStats() {
@@ -192,7 +204,7 @@ class MainActivity : Activity() {
     }
 
     private fun addObservedService(
-        server: BluetoothGattServer, serviceId: UUID, writeId: UUID, notifyId: UUID, label: String
+        server: BluetoothGattServer, serviceId: UUID, writeId: UUID, notifyId: UUID, extraIds: List<UUID>, label: String
     ) {
         val service = BluetoothGattService(serviceId, BluetoothGattService.SERVICE_TYPE_PRIMARY)
         val write = BluetoothGattCharacteristic(
