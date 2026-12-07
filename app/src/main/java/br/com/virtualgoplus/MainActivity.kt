@@ -350,7 +350,6 @@ class MainActivity : Activity() {
             if (responseNeeded) safeResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
             runOnUiThread { addHistory("Notify canal ${if (parentUuid == notifyA) "A" else "B"}: ${if (enabled) "ativado" else "desativado"}") }
         }
-    }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
             runOnUiThread {
