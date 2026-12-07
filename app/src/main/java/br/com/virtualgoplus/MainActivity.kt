@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.ParcelUuid
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,6 +33,8 @@ class MainActivity : Activity() {
     private lateinit var connectionView: TextView
     private lateinit var messageView: TextView
     private lateinit var historyView: TextView
+    private lateinit var packetView: TextView
+    private lateinit var hexInput: EditText
     private var advertiserCallback: AdvertiseCallback? = null
     private var gattServer: BluetoothGattServer? = null
     private var statusCharacteristic: BluetoothGattCharacteristic? = null
@@ -58,7 +61,7 @@ class MainActivity : Activity() {
             textSize = 28f
         })
         root.addView(TextView(this).apply {
-            text = "VERSÃO 0.3.0  •  BLE EXPERIMENTAL"
+            text = "VERSÃO 0.4.0  •  PROTOCOL LAB"
             textSize = 12f
             setPadding(0, 4, 0, 18)
         })
@@ -86,6 +89,10 @@ class MainActivity : Activity() {
             text = "ENVIAR NOTIFICAÇÃO DE TESTE"
             setOnClickListener { sendTestNotification() }
         })
+        root.addView(TextView(this).apply { text = "ENVIAR PACOTE HEXADECIMAL (TESTE)"; textSize = 14f; setPadding(0, 18, 0, 4) })
+        hexInput = EditText(this).apply { hint = "Ex.: 01 02 A0 FF"; singleLine = true; textSize = 14f }
+        root.addView(hexInput)
+        root.addView(Button(this).apply { text = "ENVIAR BYTES POR NOTIFY"; setOnClickListener { sendCustomHexNotification() } })
         root.addView(Button(this).apply {
             text = "LIMPAR HISTÓRICO"
             setOnClickListener {
@@ -103,8 +110,11 @@ class MainActivity : Activity() {
             textSize = 16f
         }
         root.addView(messageView)
+        root.addView(TextView(this).apply { text = "DETALHES DO ÚLTIMO PACOTE RECEBIDO"; textSize = 14f; setPadding(0, 18, 0, 4) })
+        packetView = TextView(this).apply { text = "Nenhum pacote recebido."; textSize = 13f }
+        root.addView(packetView)
         root.addView(TextView(this).apply {
-            text = "HISTÓRICO"
+            text = "HISTÓRICO (ATÉ 40 EVENTOS)"
             textSize = 14f
             setPadding(0, 18, 0, 4)
         })
@@ -114,7 +124,7 @@ class MainActivity : Activity() {
         }
         root.addView(historyView)
         root.addView(TextView(this).apply {
-            text = "Serviço: $serviceUuid\nWRITE: $commandUuid\nREAD / NOTIFY: $statusUuid\n\nEste aplicativo é um laboratório BLE. Ainda não implementa o protocolo ou a autenticação de um acessório Pokémon GO."
+            text = "Serviço: $serviceUuid\nWRITE: $commandUuid\nREAD / NOTIFY: $statusUuid\n\nLaboratório BLE experimental. O GO Plus original usa serviços SFIDA e autenticação AES com material exclusivo de cada dispositivo. Esta versão inspeciona pacotes e testa Notify, mas ainda não autentica nem substitui o acessório original."
             textSize = 12f
             setPadding(0, 20, 0, 12)
         })
@@ -125,13 +135,13 @@ class MainActivity : Activity() {
             ))
         }
         setContentView(scroll)
-        addHistory("Aplicativo iniciado — versão 0.3.0")
+        addHistory("Aplicativo iniciado — versão 0.4.0")
     }
 
     private fun addHistory(event: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         history.addFirst("$time  $event")
-        while (history.size > 30) history.removeLast()
+        while (history.size > 40) history.removeLast()
         if (::historyView.isInitialized) renderHistory()
     }
 
@@ -199,7 +209,7 @@ class MainActivity : Activity() {
             service.addCharacteristic(status)
             gattServer = server
             statusCharacteristic = status
-            status.value = "Virtual GO Plus 0.3.0 — GATT OK".toByteArray(utf8)
+            status.value = "Virtual GO Plus 0.4.0 — BLE LAB".toByteArray(utf8)
             serviceReady = false
             statusView.text = "Registrando serviço GATT..."
             if (!server.addService(service)) {
@@ -296,7 +306,7 @@ class MainActivity : Activity() {
             characteristic: BluetoothGattCharacteristic
         ) {
             val bytes = if (characteristic.uuid == statusUuid) {
-                (characteristic.value ?: "Virtual GO Plus 0.3.0 — GATT OK".toByteArray(utf8))
+                (characteristic.value ?: "Virtual GO Plus 0.4.0 — BLE LAB".toByteArray(utf8))
             } else byteArrayOf()
             val valid = offset >= 0 && offset <= bytes.size
             try {
@@ -323,10 +333,14 @@ class MainActivity : Activity() {
                 return
             }
             val message = value.toString(utf8)
+            val hex = value.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+            val ascii = value.map { b -> val n = b.toInt() and 0xFF; if (n in 32..126) n.toChar() else '.' }.joinToString("")
+            val protocolHint = describeKnownPacket(value)
             runOnUiThread {
-                messageView.text = message.ifBlank { "(mensagem vazia)" }
-                statusView.text = "Mensagem recebida via GATT."
-                addHistory("Recebido: ${message.take(100)}")
+                messageView.text = message.ifBlank { "(conteúdo não textual)" }
+                packetView.text = "Tamanho: " + value.size + " bytes\\nHEX: " + (hex.ifBlank { "(vazio)" }) + "\\nASCII: " + ascii + "\\nAnálise: " + protocolHint
+                statusView.text = "Pacote recebido via GATT."
+                addHistory("RX " + value.size + " bytes: " + hex.take(120))
             }
             if (responseNeeded) try {
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
@@ -369,6 +383,40 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun describeKnownPacket(value: ByteArray): String {
+        if (value.isEmpty()) return "Pacote vazio."
+        val hex = value.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+        return when {
+            value.size >= 4 && value[0] == 0x04.toByte() && value[1] == 0x00.toByte() -> "Prefixo 04 00 observado em referências públicas SFIDA; significado depende do estado e do tamanho completo."
+            value.size >= 4 && value[0] == 0x00.toByte() && value[1] == 0x00.toByte() -> "Prefixo 00 00: pode integrar uma resposta/desafio de autenticação; não é validável sem sessão e chaves."
+            else -> "Pacote bruto sem interpretação automática segura. HEX: " + hex
+        }
+    }
+
+    private fun parseHexBytes(input: String): ByteArray? {
+        val cleaned = input.trim()
+        if (cleaned.isEmpty()) return null
+        val normalized = cleaned.replace(",", " ").replace("0x", "", ignoreCase = true)
+        val tokens = normalized.split(Regex("\\\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty() || tokens.any { !it.matches(Regex("[0-9A-Fa-f]{2}")) }) return null
+        return try { tokens.map { it.toInt(16).toByte() }.toByteArray() } catch (_: Exception) { null }
+    }
+
+    private fun sendCustomHexNotification() {
+        val bytes = parseHexBytes(hexInput.text.toString())
+        if (bytes == null) { Toast.makeText(this, "Use HEX separado. Ex.: 01 02 A0 FF", Toast.LENGTH_LONG).show(); return }
+        if (bytes.size > 20) { Toast.makeText(this, "Limite de teste: 20 bytes por pacote.", Toast.LENGTH_LONG).show(); return }
+        val device = connectedDevice
+        val characteristic = statusCharacteristic
+        if (device == null || characteristic == null || !notificationsEnabled) { Toast.makeText(this, "Conecte um central BLE e ative Notify.", Toast.LENGTH_LONG).show(); return }
+        characteristic.value = bytes
+        try {
+            val queued = gattServer?.notifyCharacteristicChanged(device, characteristic, false) ?: false
+            val hex = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+            addHistory(if (queued) "TX Notify " + bytes.size + " bytes: " + hex else "Falha ao enfileirar TX: " + hex)
+            statusView.text = if (queued) "Pacote de teste enfileirado." else "Falha ao enviar pacote."
+        } catch (_: SecurityException) { addHistory("Permissão negada ao enviar pacote de teste") }
+    }
     private fun sendTestNotification() {
         if (connectedDevice == null) {
             Toast.makeText(this, "Conecte um central BLE primeiro.", Toast.LENGTH_SHORT).show()
@@ -380,7 +428,7 @@ class MainActivity : Activity() {
             addHistory("Teste de notificação: Notify não ativado")
             return
         }
-        updateStatusValue("NOTIFICACAO TESTE — Virtual GO Plus 0.3.0")
+        updateStatusValue("NOTIFICACAO TESTE — Virtual GO Plus 0.4.0")
     }
 
     private fun stopBle() {
