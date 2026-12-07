@@ -324,7 +324,13 @@ class MainActivity : Activity() {
             val hex = value.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
             val ascii = value.map { b -> val n = b.toInt() and 0xFF; if (n in 32..126) n.toChar() else '.' }.joinToString("")
             runOnUiThread {
-                packetView.text = "Canal $channel • ${value.size} bytes\nHEX: ${hex.ifBlank { "(vazio)" }}\nASCII: $ascii\nInterpretação: pacote bruto; significado ainda não confirmado."
+                val now = android.os.SystemClock.elapsedRealtime()
+                val delta = if (lastRxElapsed == 0L) null else now - lastRxElapsed
+                lastRxElapsed = now
+                rxSequence++
+                packetView.text = "Pacote #$rxSequence • Canal $channel • ${value.size} bytes" +
+                    (delta?.let { " • intervalo RX: ${it} ms" } ?: " • primeiro pacote") +
+                    "\\nHEX: ${hex.ifBlank { "(vazio)" }}\\nASCII: $ascii\\nInterpretação: pacote bruto; significado ainda não confirmado."
                 rxPackets++
                 rxBytes += value.size
                 statusView.text = "Escrita recebida no canal $channel."
