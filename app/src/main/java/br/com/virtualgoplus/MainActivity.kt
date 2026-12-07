@@ -191,8 +191,8 @@ class MainActivity : Activity() {
             enabledNotifications.clear()
             cccdValues.clear()
             servicesReady = 0
-            addObservedService(server, serviceA, writeA, notifyA, "A")
-            addObservedService(server, serviceB, writeB, notifyB, "B")
+            addObservedService(server, serviceA, writeA, notifyA, extraA, "A")
+            addObservedService(server, serviceB, writeB, notifyB, extraB, "B")
             statusView.text = "Registrando os dois serviços observados..."
         } catch (e: SecurityException) {
             statusView.text = "Permissão Bluetooth negada."
@@ -222,6 +222,10 @@ class MainActivity : Activity() {
         ))
         service.addCharacteristic(write)
         service.addCharacteristic(notify)
+        // UUIDs observados; capacidades desconhecidas ficam deliberadamente desabilitadas.
+        extraIds.forEach { extraId ->
+            service.addCharacteristic(BluetoothGattCharacteristic(extraId, 0, 0))
+        }
         notifyCharacteristics[notifyId] = notify
         cccdValues[notifyId] = BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE.clone()
         if (!server.addService(service)) {
