@@ -90,7 +90,7 @@ class MainActivity : Activity() {
             setOnClickListener { sendTestNotification() }
         })
         root.addView(TextView(this).apply { text = "ENVIAR PACOTE HEXADECIMAL (TESTE)"; textSize = 14f; setPadding(0, 18, 0, 4) })
-        hexInput = EditText(this).apply { hint = "Ex.: 01 02 A0 FF"; singleLine = true; textSize = 14f }
+        hexInput = EditText(this).apply { hint = "Ex.: 01 02 A0 FF"; setSingleLine(true); textSize = 14f }
         root.addView(hexInput)
         root.addView(Button(this).apply { text = "ENVIAR BYTES POR NOTIFY"; setOnClickListener { sendCustomHexNotification() } })
         root.addView(Button(this).apply {
