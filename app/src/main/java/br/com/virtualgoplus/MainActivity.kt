@@ -397,7 +397,7 @@ class MainActivity : Activity() {
         val cleaned = input.trim()
         if (cleaned.isEmpty()) return null
         val normalized = cleaned.replace(",", " ").replace("0x", "", ignoreCase = true)
-        val tokens = normalized.split(Regex("\\\\s+")).filter { it.isNotBlank() }
+        val tokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
         if (tokens.isEmpty() || tokens.any { !it.matches(Regex("[0-9A-Fa-f]{2}")) }) return null
         return try { tokens.map { it.toInt(16).toByte() }.toByteArray() } catch (_: Exception) { null }
     }
